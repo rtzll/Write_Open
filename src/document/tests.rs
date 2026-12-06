@@ -1,0 +1,174 @@
+use super::*;
+
+#[test]
+fn ai_origin_survives_reload_and_legacy_suggestions_remain_readable() {
+    let legacy: Choice = serde_json::from_str(r#"{"text":"draft","suggested":true}"#).unwrap();
+    assert_eq!(legacy.source(), ChoiceSource::Suggestion);
+    for (source, stored) in [
+        (ChoiceSource::Writer, r#"{"text":"a","suggested":false}"#),
+        (ChoiceSource::Suggestion, r#"{"text":"a","suggested":true}"#),
+        (
+            ChoiceSource::Ai,
+            r#"{"text":"a","suggested":true,"ai_generated":true}"#,
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&Choice::new("a", source)).unwrap(),
+            stored
+        );
+    }
+
+    let mut draft = Draft::new("A sketch.");
+    let id = draft.group(2..8, Scope::Word).unwrap();
+    draft.add_choice(id, "outline", ChoiceSource::Ai);
+    let serialized = serde_json::to_string(&draft.snapshot()).unwrap();
+    let restored = Draft::restore(serde_json::from_str(&serialized).unwrap()).unwrap();
+    let group = restored.find(id).unwrap();
+    assert_eq!(group.original().unwrap().source(), ChoiceSource::Writer);
+    assert_eq!(group.choices[1].source(), ChoiceSource::Ai);
+}
+
+#[test]
+fn removing_an_inactive_original_preserves_choice_sources_across_reload() {
+    let mut draft = Draft::new("A sketch.");
+    let id = draft.group(2..8, Scope::Word).unwrap();
+    draft.add_choice(id, "outline", ChoiceSource::Ai);
+    draft.add_choice(id, "plan", ChoiceSource::Suggestion);
+    assert!(draft.choose(id, 2, false));
+    draft.remove_choice(id, 0, 1).unwrap();
+    assert_eq!(draft.editor.text, "A plan.");
+
+    let saved = serde_json::to_string(&draft.snapshot()).unwrap();
+    let mut restored = Draft::restore(serde_json::from_str(&saved).unwrap()).unwrap();
+    let group = restored.find(id).unwrap();
+    assert!(group.original().is_none());
+    assert_eq!(group.selected, 1);
+    assert_eq!(group.choices[0].source(), ChoiceSource::Ai);
+    assert_eq!(group.choices[1].source(), ChoiceSource::Suggestion);
+
+    restored.remove_choice(id, 0, 1).unwrap();
+    assert!(restored.remove_choice(id, 0, 1).is_none());
+    assert_eq!(restored.editor.text, "A plan.");
+}
+
+#[test]
+fn editing_an_ai_version_makes_it_the_writers() {
+    let mut draft = Draft::new("A sketch.");
+    let id = draft.group(2..8, Scope::Word).unwrap();
+    draft.add_choice(id, "outline", ChoiceSource::Ai);
+    assert!(draft.choose(id, 1, false));
+    assert_eq!(draft.editor.text, "An outline.");
+    draft.editor.set_selection(6, 10);
+    draft.editor.insert("look");
+    draft.sync_input(false);
+    let choice = &draft.find(id).unwrap().choices[1];
+    assert_eq!(choice.text, "outlook");
+    assert_eq!(choice.source(), ChoiceSource::Writer);
+}
+
+#[test]
+fn variant_shifts_other_ranges_and_fixes_indefinite_article_with_undo() {
+    let mut draft = Draft::new("A sketch, then a café.");
+    let sketch = draft.group(2..8, Scope::Word).unwrap();
+    draft.add_choice(sketch, "outline", ChoiceSource::Writer);
+    let cafe = draft.group(17..22, Scope::Word).unwrap();
+    draft.add_choice(cafe, "bistro", ChoiceSource::Writer);
+    assert!(draft.choose(sketch, 1, false));
+    assert_eq!(draft.editor.text, "An outline, then a café.");
+    assert_eq!(draft.find(cafe).unwrap().range, 19..24);
+    draft.editor.undo();
+    draft.sync_input(true);
+    assert_eq!(draft.editor.text, "A sketch, then a café.");
+    assert_eq!(draft.find(sketch).unwrap().selected, 0);
+    draft.editor.redo();
+    draft.sync_input(true);
+    assert_eq!(draft.find(sketch).unwrap().selected, 1);
+}
+
+#[test]
+fn ghost_and_variants_round_trip_with_whitespace_and_unicode() {
+    let mut draft = Draft::new("\nSketch\n\nA café.\n\n");
+    let id = draft.group(1..7, Scope::Word).unwrap();
+    draft.add_choice(id, "Draft", ChoiceSource::Writer);
+    draft.toggle_ghost(10..17);
+    draft.overflow.insert("A spare line.");
+    let file = serde_json::to_string(&draft.snapshot()).unwrap();
+    let reopened = Draft::restore(serde_json::from_str(&file).unwrap()).unwrap();
+    assert_eq!(reopened.editor.text, draft.editor.text);
+    assert_eq!(reopened.alternatives, draft.alternatives);
+    assert_eq!(reopened.ghost_marks().count(), 1);
+    assert_eq!(reopened.overflow.text, "A spare line.");
+}
+
+#[test]
+fn restored_group_ids_are_unique_even_when_the_counter_wraps() {
+    let mut draft = Draft::new("one two three");
+    let first = draft.group(0..3, Scope::Word).unwrap();
+    draft.add_choice(first, "one more", ChoiceSource::Writer);
+    let second = draft.group(4..7, Scope::Word).unwrap();
+    draft.add_choice(second, "two more", ChoiceSource::Writer);
+
+    let mut file = draft.snapshot();
+    file.alternatives[1].id = u64::MAX;
+    file.alternatives.push(file.alternatives[0].clone());
+
+    let mut reopened = Draft::restore(file).unwrap();
+    assert_eq!(reopened.alternatives().len(), 2);
+    assert!(reopened.find(u64::MAX).is_some());
+    assert_eq!(reopened.group(8..13, Scope::Word), Some(2));
+}
+
+#[test]
+fn an_invalid_range_rejects_the_entire_edit_batch() {
+    let mut draft = Draft::new("a café");
+    let changes = [Replacement::new(0..1, "the"), Replacement::new(6..7, "e")];
+
+    assert!(!draft.apply_replacements(&changes));
+    assert_eq!(draft.editor.text, "a café");
+}
+
+#[test]
+fn moving_a_choice_keeps_the_shown_version_and_the_original_across_reload() {
+    let mut draft = Draft::new("A sketch.");
+    let id = draft.group(2..8, Scope::Word).unwrap();
+    for choice in ["outline", "plan", "map"] {
+        draft.add_choice(id, choice, ChoiceSource::Writer);
+    }
+    assert!(draft.choose(id, 2, false));
+    assert_eq!(draft.editor.text, "A plan.");
+
+    assert!(draft.move_choice(id, 0, 3));
+    let texts = |draft: &Draft| {
+        let group = draft.find(id).unwrap();
+        group
+            .choices
+            .iter()
+            .map(|c| c.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&draft), ["outline", "plan", "map", "sketch"]);
+    let group = draft.find(id).unwrap();
+    assert_eq!(group.selected, 1, "the draft still shows plan");
+    assert_eq!(group.original_index(), Some(3));
+    assert_eq!(draft.editor.text, "A plan.");
+
+    assert!(draft.move_choice(id, 2, 0));
+    assert_eq!(texts(&draft), ["map", "outline", "plan", "sketch"]);
+    assert_eq!(draft.find(id).unwrap().selected, 2);
+    assert!(!draft.move_choice(id, 1, 1));
+    assert!(!draft.move_choice(id, 0, 4));
+
+    let saved = serde_json::to_string(&draft.snapshot()).unwrap();
+    let mut restored = Draft::restore(serde_json::from_str(&saved).unwrap()).unwrap();
+    assert_eq!(texts(&restored), ["map", "outline", "plan", "sketch"]);
+    assert_eq!(
+        restored.find(id).unwrap().original().unwrap().text,
+        "sketch"
+    );
+
+    // Removing a choice above the original keeps pointing at it; removing it forgets it.
+    restored.remove_choice(id, 0, 1).unwrap();
+    assert_eq!(restored.find(id).unwrap().original_index(), Some(2));
+    restored.remove_choice(id, 2, 1).unwrap();
+    assert!(restored.find(id).unwrap().original().is_none());
+}
