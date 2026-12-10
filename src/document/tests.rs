@@ -260,3 +260,5 @@ fn moving_choices_after_removing_original_keeps_original_at_normalized() {
     let restored = Draft::restore(serde_json::from_str(&saved).unwrap()).unwrap();
     assert_eq!(restored.alternatives(), draft.alternatives());
 }
+
+mod pbt;
