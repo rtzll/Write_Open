@@ -21,16 +21,25 @@ fn source_char() -> impl Gen<Value = char> {
     ])
 }
 
+#[allow(clippy::ptr_arg)]
+fn source_metrics(text: &String, _size: usize) -> Vec<(&'static str, f64)> {
+    vec![
+        ("bytes", text.len() as f64),
+        ("words", word_count(text) as f64),
+    ]
+}
+
+#[ephyra::generator(metrics = source_metrics)]
 fn source_text_gen() -> impl Gen<Value = String> {
     gens::frequency(vec![
         (
             3,
             gens::pick_from(vec![
+                String::new(),
+                "   ".to_owned(),
+                "word word\tword\nsecond line  with  spaces".to_owned(),
                 "Café\n\nA goods dxraft leaves room. Other goods remain.".to_owned(),
                 "A quiet draft really makes some room. A quiet draft can test unambiguous wording easily.".to_owned(),
-                "word word\tword\nsecond line  with  spaces".to_owned(),
-                "   ".to_owned(),
-                String::new(),
             ])
             .boxed(),
         ),
@@ -199,7 +208,9 @@ fn lab_preview_produces_sorted_non_overlapping_applicable_patches(case: LabCase)
 
     let _ = preview.word_counts(&case.source);
     let _ = preview.step(1);
+    let _ = preview.selected();
     let _ = preview.step(-1);
+    let _ = preview.selected();
     for byte in case.toggle_bytes {
         preview.toggle_keep_at(byte);
     }
@@ -216,4 +227,26 @@ fn lab_preview_produces_sorted_non_overlapping_applicable_patches(case: LabCase)
             "Preview::patches must always be accepted by Draft::apply_replacements"
         );
     }
+}
+
+#[ephyra::test(gen = (ephyra::any::<GenReview>(), gens::int(49usize..=72)), tests = 200)]
+fn lab_preview_caps_findings_at_max_findings(review: GenReview, count: usize) {
+    let words: Vec<String> = (0..count).map(|i| format!("token{i:03}")).collect();
+    let source = words.join(" ");
+    let proposals: Vec<Proposal> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| Proposal {
+            quote: w.clone(),
+            replacement: match Review::from(review) {
+                Review::Trim(_) => None,
+                Review::Punctuation | Review::Filler => Some(format!("fix{i:03}")),
+                _ => None,
+            },
+            reason: "excess finding".into(),
+        })
+        .collect();
+    let preview =
+        Preview::from_proposals(Review::from(review), &source, 0..source.len(), proposals);
+    assert!(preview.findings().len() <= MAX_FINDINGS);
 }
