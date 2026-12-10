@@ -28,17 +28,27 @@ fn unicode_char() -> impl Gen<Value = char> {
     ])
 }
 
+#[allow(clippy::ptr_arg)]
+fn text_metrics(text: &String, _size: usize) -> Vec<(&'static str, f64)> {
+    vec![
+        ("bytes", text.len() as f64),
+        ("multibyte", if text.is_ascii() { 0.0 } else { 1.0 }),
+        ("newlines", text.matches('\n').count() as f64),
+    ]
+}
+
+#[ephyra::generator(metrics = text_metrics)]
 fn draft_text_gen() -> impl Gen<Value = String> {
     gens::frequency(vec![
         (
             3,
             gens::pick_from(vec![
+                String::new(),
+                "   ".to_owned(),
                 "A sketch, then a café.".to_owned(),
                 "An hour at a university with an honest user.".to_owned(),
                 "First line.\n\nSecond café line!\nThird 🙂 line.".to_owned(),
                 "a a an A An hour one euro".to_owned(),
-                "   ".to_owned(),
-                String::new(),
             ])
             .boxed(),
         ),
@@ -47,11 +57,18 @@ fn draft_text_gen() -> impl Gen<Value = String> {
     ])
 }
 
+#[ephyra::generator(metrics = text_metrics)]
 fn word_or_phrase_gen() -> impl Gen<Value = String> {
     gens::frequency(vec![
         (
             4,
             gens::pick_from(vec![
+                String::new(),
+                "a".to_owned(),
+                "an".to_owned(),
+                "A".to_owned(),
+                "An".to_owned(),
+                "   ".to_owned(),
                 "outline".to_owned(),
                 "sketch".to_owned(),
                 "hour".to_owned(),
@@ -62,14 +79,8 @@ fn word_or_phrase_gen() -> impl Gen<Value = String> {
                 "one".to_owned(),
                 "café".to_owned(),
                 "🙂 draft".to_owned(),
-                "a".to_owned(),
-                "an".to_owned(),
-                "A".to_owned(),
-                "An".to_owned(),
                 "  padded  ".to_owned(),
                 "line one\nline two".to_owned(),
-                "   ".to_owned(),
-                String::new(),
             ])
             .boxed(),
         ),
@@ -276,9 +287,17 @@ fn assert_draft_invariants(draft: &Draft, step: &str) {
 
     // Check lookup helpers at every group boundary.
     for group in draft.alternatives() {
+        let _ = group.original_index();
         for byte in [group.range.start, group.range.end] {
             if let Some(found) = draft.at(byte, None) {
                 let g = draft.find(found).expect("at() returned missing id");
+                assert!(g.range.start <= byte && byte <= g.range.end);
+            }
+            if let Some(found) = draft.at(byte, Some(group.scope)) {
+                let g = draft
+                    .find(found)
+                    .expect("at(Some(scope)) returned missing id");
+                assert_eq!(g.scope, group.scope);
                 assert!(g.range.start <= byte && byte <= g.range.end);
             }
             if let Some(found) = draft.variant_at(byte) {
@@ -619,4 +638,166 @@ fn restore_never_panics_and_produces_valid_draft(spec: AdversarialFile) {
 
     let draft = Draft::restore(file).expect("version 1 file must restore");
     assert_draft_invariants(&draft, "adversarial restore");
+}
+
+#[derive(Clone, Debug, ephyra::Arbitrary)]
+struct ArticleCase {
+    #[ephyra(gen = gens::pick_from(vec![
+        String::new(),
+        "Lead ".to_owned(),
+        "Café — ".to_owned(),
+        "🙂\n".to_owned(),
+    ]))]
+    prefix: String,
+    #[ephyra(gen = gens::pick_from(vec![
+        "a".to_owned(),
+        "an".to_owned(),
+        "A".to_owned(),
+        "An".to_owned(),
+        "the".to_owned(),
+    ]))]
+    article: String,
+    #[ephyra(gen = gens::pick_from(vec![" ".to_owned(), "  ".to_owned(), "\t".to_owned(), String::new()]))]
+    sep: String,
+    #[ephyra(gen = gens::pick_from(vec![
+        "sketch".to_owned(),
+        "outline".to_owned(),
+        "hour".to_owned(),
+        "honest".to_owned(),
+        "honor".to_owned(),
+        "heir".to_owned(),
+        "user".to_owned(),
+        "unicorn".to_owned(),
+        "euro".to_owned(),
+        "one".to_owned(),
+        "ufo".to_owned(),
+        "café".to_owned(),
+        "\"apple\"".to_owned(),
+        "(hour)".to_owned(),
+        "🙂".to_owned(),
+    ]))]
+    initial_word: String,
+    #[ephyra(gen = gens::pick_from(vec![
+        "sketch".to_owned(),
+        "outline".to_owned(),
+        "hour".to_owned(),
+        "honest".to_owned(),
+        "honor".to_owned(),
+        "heir".to_owned(),
+        "user".to_owned(),
+        "unicorn".to_owned(),
+        "use".to_owned(),
+        "euro".to_owned(),
+        "one".to_owned(),
+        "ufo".to_owned(),
+        "café".to_owned(),
+        "\"apple\"".to_owned(),
+        "(hour)".to_owned(),
+        "🙂".to_owned(),
+        "123".to_owned(),
+    ]))]
+    replacement_word: String,
+    group_article: bool,
+    group_sentence: bool,
+    group_trailing: bool,
+    keep_selection: bool,
+    #[ephyra(gen = gens::int(0usize..=64))]
+    anchor_idx: usize,
+    #[ephyra(gen = gens::int(0usize..=64))]
+    focus_idx: usize,
+}
+
+#[ephyra::test(gen = ephyra::any::<ArticleCase>(), tests = 2_000)]
+fn choose_with_article_adjustment_preserves_invariants_and_undo(case: ArticleCase) {
+    let text = format!(
+        "{}{}{}{} draft.",
+        case.prefix, case.article, case.sep, case.initial_word
+    );
+    let article_start = case.prefix.len();
+    let article_end = article_start + case.article.len();
+    let word_start = article_end + case.sep.len();
+    let word_end = word_start + case.initial_word.len();
+    let trailing_start = word_end + 1;
+    let trailing_end = trailing_start + "draft".len();
+
+    let mut draft = Draft::new(&text);
+    if case.group_article {
+        let art_id = draft
+            .group(article_start..article_end, Scope::Word)
+            .expect("article range should be valid");
+        draft.add_choice(art_id, "the", ChoiceSource::Writer);
+    }
+    if case.group_sentence {
+        let sent_id = draft
+            .group(article_start..text.len(), Scope::Sentence)
+            .expect("sentence range should be valid");
+        draft.add_choice(sent_id, "Another sentence.", ChoiceSource::Writer);
+    }
+    if case.group_trailing {
+        let tail_id = draft
+            .group(trailing_start..trailing_end, Scope::Word)
+            .expect("trailing word range should be valid");
+        draft.add_choice(tail_id, "note", ChoiceSource::Writer);
+    }
+
+    let word_id = draft
+        .group(word_start..word_end, Scope::Word)
+        .expect("word range should be valid");
+    let choice_idx = draft
+        .add_choice(word_id, &case.replacement_word, ChoiceSource::Writer)
+        .expect("replacement word is non-empty");
+
+    let anchor = char_boundary_at(&draft.editor.text, case.anchor_idx);
+    let focus = char_boundary_at(&draft.editor.text, case.focus_idx);
+    draft.editor.set_selection(anchor, focus);
+
+    let before_text = draft.editor.text.clone();
+    let changed = draft.choose(word_id, choice_idx, case.keep_selection);
+    assert_draft_invariants(&draft, "after article choose");
+
+    if changed {
+        let chosen_text = draft.editor.text.clone();
+        let group = draft.find(word_id).expect("chosen word group must survive");
+        assert_eq!(group.choices[group.selected].text, case.replacement_word);
+
+        // Undo must restore the exact text and alternatives in a single undo step.
+        draft.editor.undo();
+        draft.sync_input(true);
+        assert_draft_invariants(&draft, "after undo of article choose");
+        assert_eq!(draft.editor.text, before_text);
+        assert_eq!(draft.find(word_id).unwrap().selected, 0);
+
+        // Redo must restore the chosen wording cleanly.
+        draft.editor.redo();
+        draft.sync_input(true);
+        assert_draft_invariants(&draft, "after redo of article choose");
+        assert_eq!(draft.editor.text, chosen_text);
+    }
+}
+
+#[ephyra::test(
+    gen = (draft_text_gen(), gens::vec(word_or_phrase_gen()).len(34..=42)),
+    tests = 200
+)]
+fn revision_cache_eviction_preserves_invariants(initial: String, edits: Vec<String>) {
+    let seed = if initial.trim().is_empty() {
+        "anchor word".to_owned()
+    } else {
+        initial
+    };
+    let mut draft = Draft::new(&seed);
+    let range = Scope::Word.at(&draft.editor.text, 0);
+    if let Some(id) = draft.group(range, Scope::Word) {
+        draft.add_choice(id, "alternate", ChoiceSource::Writer);
+    }
+    for text in edits {
+        let end = draft.editor.text.len();
+        draft.replace(end..end, &text);
+        assert_draft_invariants(&draft, "during revision overflow");
+    }
+    for _ in 0..40 {
+        draft.editor.undo();
+        draft.sync_input(true);
+        assert_draft_invariants(&draft, "during undo past revision cap");
+    }
 }
