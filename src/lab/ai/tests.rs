@@ -80,3 +80,5 @@ fn a_selection_cannot_trim_part_of_a_word() {
     );
     assert!(preview.patches().next().is_none());
 }
+
+mod pbt;
