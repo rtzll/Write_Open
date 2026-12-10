@@ -95,7 +95,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The document tests cover range validation, Unicode, variant undo, and file round-tripping. [Rune runtime tests](src/ui/tests.rs) use the desktop app builder with an isolated sample draft. They exercise Lab edits, Overflow drag, Focus, reduced motion, dialog dismissal, and the open and save flow.
+The document tests cover range validation, Unicode, variant undo, and file round-tripping. Property-based tests under `pbt` submodules (`document`, `lab::ai`, `opencode`, and `store`) use [Ephyra](https://github.com/datadog-labs/ephyra) as part of `cargo test --locked`. Run deeper sweeps with `EPHYRA_TESTS=10000 cargo test --locked pbt`, replay a failing seed with `EPHYRA_REPLAY=<seed>:<iter>`, verify custom generators with `cargo test --locked __ephyra_check -- --ignored`, or collect instrumented coverage and HTML reports into `.ephyra/` via `ephyra test -- pbt` (`ephyra visualize` serves them locally). [Rune runtime tests](src/ui/tests.rs) use the desktop app builder with an isolated sample draft. They exercise Lab edits, Overflow drag, Focus, reduced motion, dialog dismissal, and the open and save flow.
 
 Run `cargo test --locked opencode::tests -- --ignored` where the process can open loopback sockets to verify HTTP cancellation and the model startup retry against a fixture service.
 
