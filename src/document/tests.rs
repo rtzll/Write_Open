@@ -191,3 +191,58 @@ fn ghost_marks_spanning_newlines_survive_snapshot_and_restore() {
         assert_eq!(actual, expected, "ghost lost or split on {text:?}");
     }
 }
+
+#[test]
+fn restore_rejects_whitespace_groups_and_sanitizes_choices() {
+    let file = FileDocument {
+        version: DOCUMENT_VERSION,
+        text: " alpha ".into(),
+        html: String::new(),
+        ghosts: Vec::new(),
+        overflow: String::new(),
+        alternatives: vec![
+            Alternatives {
+                id: 1,
+                range: 0..1,
+                scope: Scope::Word,
+                choices: vec![
+                    Choice::new(" ", ChoiceSource::Writer),
+                    Choice::new("x", ChoiceSource::Writer),
+                ],
+                selected: 0,
+                original_removed: false,
+                original_at: 0,
+            },
+            Alternatives {
+                id: 2,
+                range: 1..6,
+                scope: Scope::Word,
+                choices: vec![
+                    Choice::new("   ", ChoiceSource::Writer),
+                    Choice::new("beta", ChoiceSource::Suggestion),
+                    Choice::new("beta", ChoiceSource::Ai),
+                    Choice::new("alpha", ChoiceSource::Ai),
+                    Choice::new("alpha", ChoiceSource::Writer),
+                ],
+                selected: 3,
+                original_removed: false,
+                original_at: 0,
+            },
+        ],
+    };
+
+    let restored = Draft::restore(file).unwrap();
+    assert!(
+        restored.find(1).is_none(),
+        "whitespace-only group must be dropped"
+    );
+    let group = restored.find(2).expect("valid group should remain");
+    let texts: Vec<_> = group.choices.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts, ["beta", "alpha"]);
+    assert_eq!(group.selected, 1);
+    assert_eq!(group.choices[group.selected].source(), ChoiceSource::Ai);
+    assert!(
+        group.original().is_none(),
+        "dropped whitespace original must be marked removed"
+    );
+}

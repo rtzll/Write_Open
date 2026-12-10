@@ -283,20 +283,55 @@ impl Draft {
         draft.alternatives = file
             .alternatives
             .into_iter()
-            .filter(|a| {
-                valid_range(&file.text, &a.range)
-                    && a.choices
+            .filter_map(|mut a| {
+                if !valid_range(&file.text, &a.range)
+                    || file.text[a.range.clone()].trim().is_empty()
+                    || !a
+                        .choices
                         .get(a.selected)
                         .is_some_and(|choice| choice.text == file.text[a.range.clone()])
-                    && a.id != 0
-                    && ids.insert(a.id)
-            })
-            .map(|mut a| {
-                if a.original_at >= a.choices.len() {
-                    a.original_at = 0;
-                    a.original_removed = true;
+                    || a.id == 0
+                    || !ids.insert(a.id)
+                {
+                    return None;
                 }
-                a
+                let mut choices: Vec<Choice> = Vec::with_capacity(a.choices.len());
+                let mut selected = None;
+                let mut original_at = None;
+                for (index, choice) in a.choices.into_iter().enumerate() {
+                    if choice.text.trim().is_empty() {
+                        continue;
+                    }
+                    let kept = if let Some(pos) = choices
+                        .iter()
+                        .position(|existing| existing.text == choice.text)
+                    {
+                        if index == a.selected {
+                            choices[pos] = choice;
+                        }
+                        pos
+                    } else {
+                        let pos = choices.len();
+                        choices.push(choice);
+                        pos
+                    };
+                    if index == a.selected {
+                        selected = Some(kept);
+                    }
+                    if !a.original_removed && index == a.original_at {
+                        original_at = Some(kept);
+                    }
+                }
+                a.choices = choices;
+                a.selected = selected?;
+                match original_at {
+                    Some(index) => a.original_at = index,
+                    None => {
+                        a.original_at = 0;
+                        a.original_removed = true;
+                    }
+                }
+                Some(a)
             })
             .collect();
         draft.next_id = ids.into_iter().max().unwrap_or(0).wrapping_add(1).max(1);
