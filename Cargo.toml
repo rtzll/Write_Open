@@ -34,4 +34,4 @@ wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b5cdf5
 winit = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b5cdf53dff8306b263856ecee5237" }
 
 [dev-dependencies]
-ephyra = "0.0.1"
+ephyra = { version = "0.0.1", features = ["coverage"] }
