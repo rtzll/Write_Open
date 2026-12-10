@@ -9,3 +9,5 @@ fn first_launch_can_only_be_claimed_once() {
     fs::remove_file(directory.join("launched")).unwrap();
     fs::remove_dir(directory).unwrap();
 }
+
+mod pbt;
