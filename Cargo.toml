@@ -32,3 +32,6 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b5cdf53dff8306b263856ecee5237" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b5cdf53dff8306b263856ecee5237" }
 winit = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b5cdf53dff8306b263856ecee5237" }
+
+[dev-dependencies]
+ephyra = "0.0.1"

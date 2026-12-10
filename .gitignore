@@ -1,4 +1,5 @@
 /target/
+/.ephyra/
 .DS_Store
 .env
 .env.*
