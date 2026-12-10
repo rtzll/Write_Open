@@ -25,3 +25,5 @@ fn catalog_uses_enabled_text_models_and_the_catalog_identifier() {
         catalog.models[0].reference
     );
 }
+
+mod pbt;

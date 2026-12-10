@@ -89,3 +89,62 @@ fn decode_choices_enforces_uniqueness_limits_and_control_filtering(
         );
     }
 }
+
+#[ephyra::test(
+    gen = (
+        gens::int(1usize..=600),
+        gens::int(1usize..=600),
+        gens::pick_from(vec!["a", "é", "—", "🙂", "a\n", "🙂\n"]),
+        gens::pick_from(vec!["b", "ü", "—", "🙂", "\nb", "\n🙂"]),
+        gens::string_len(gens::char(), 1..=32),
+    ),
+    tests = 1_000
+)]
+fn rewrite_truncates_multibyte_context_safely_at_context_limit(
+    before_reps: usize,
+    after_reps: usize,
+    before_unit: &'static str,
+    after_unit: &'static str,
+    passage: String,
+) {
+    let prefix = before_unit.repeat(before_reps);
+    let suffix = after_unit.repeat(after_reps);
+    let text = format!("{prefix}{passage}{suffix}");
+    let range = prefix.len()..prefix.len() + passage.len();
+
+    let rewrite = Rewrite::from_draft(&text, range.clone()).expect("valid range must succeed");
+    assert_eq!(rewrite.passage, passage);
+    assert!(rewrite.matches(&text, range));
+    assert!(rewrite.before.len() <= CONTEXT_LIMIT);
+    assert!(rewrite.after.len() <= CONTEXT_LIMIT);
+    assert!(!rewrite.before.contains('\n'));
+    assert!(!rewrite.after.contains('\n'));
+}
+
+#[ephyra::test(
+    gen = (
+        gens::pick_from(vec![200u16, 400, 401, 403, 404, 429, 500, 503]),
+        gens::string_len(gens::char(), 0..=80),
+        gens::bool(),
+    ),
+    tests = 1_000
+)]
+fn generated_text_decodes_ok_payloads_and_never_panics_on_errors(
+    code: u16,
+    payload: String,
+    wrap_valid_json: bool,
+) {
+    let status = StatusCode::from_u16(code).unwrap();
+    let body = if wrap_valid_json {
+        serde_json::to_vec(&json!({ "data": { "text": payload } })).unwrap()
+    } else {
+        payload.as_bytes().to_vec()
+    };
+
+    let result = generated_text(status, &body);
+    if status.is_success() && wrap_valid_json {
+        assert_eq!(result, Ok(payload));
+    } else if !status.is_success() {
+        assert!(result.is_err());
+    }
+}
