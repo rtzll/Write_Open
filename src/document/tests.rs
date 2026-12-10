@@ -172,3 +172,22 @@ fn moving_a_choice_keeps_the_shown_version_and_the_original_across_reload() {
     restored.remove_choice(id, 2, 1).unwrap();
     assert!(restored.find(id).unwrap().original().is_none());
 }
+
+#[test]
+fn ghost_marks_spanning_newlines_survive_snapshot_and_restore() {
+    for (text, range) in [
+        ("\n", 0..1),
+        ("First paragraph.\nSecond paragraph.", 0..34),
+        ("Lead\n\nMiddle\nTail", 4..13),
+    ] {
+        let mut draft = Draft::new(text);
+        assert!(draft.toggle_ghost(range.clone()));
+        let expected: Vec<_> = draft.ghost_marks().map(MarkRange::range).collect();
+        assert_eq!(expected, vec![range]);
+
+        let saved = serde_json::to_string(&draft.snapshot()).unwrap();
+        let restored = Draft::restore(serde_json::from_str(&saved).unwrap()).unwrap();
+        let actual: Vec<_> = restored.ghost_marks().map(MarkRange::range).collect();
+        assert_eq!(actual, expected, "ghost lost or split on {text:?}");
+    }
+}

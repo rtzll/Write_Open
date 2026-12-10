@@ -267,12 +267,13 @@ impl Draft {
         let rich = TextEdit::from_html_with_color(&file.html);
         if rich.text == file.text {
             draft.editor = rich;
-        } else {
-            for range in file.ghosts {
-                if valid_range(&file.text, &range) {
-                    draft.editor.set_selection(range.start, range.end);
-                    draft.editor.set_color(Some(GHOST_INK));
-                }
+        }
+        // HTML serializes inline marks per paragraph, so replay ghost ranges to preserve
+        // marks that span or sit on newline boundaries.
+        for range in file.ghosts {
+            if valid_range(&file.text, &range) {
+                draft.editor.set_selection(range.start, range.end);
+                draft.editor.set_color(Some(GHOST_INK));
             }
         }
         draft.editor.clear_history();
