@@ -491,9 +491,13 @@ impl Draft {
         }
         if let Some(group) = self.alternatives.iter_mut().find(|a| a.id == id) {
             group.choices.remove(index);
-            group.original_removed |= index == group.original_at;
-            if group.original_at > index {
-                group.original_at -= 1;
+            if !group.original_removed {
+                if index == group.original_at {
+                    group.original_removed = true;
+                    group.original_at = 0;
+                } else if group.original_at > index {
+                    group.original_at -= 1;
+                }
             }
             if group.selected > index {
                 group.selected -= 1;
@@ -514,7 +518,9 @@ impl Draft {
         let choice = group.choices.remove(from);
         group.choices.insert(to, choice);
         group.selected = moved(group.selected, from, to);
-        group.original_at = moved(group.original_at, from, to);
+        if !group.original_removed {
+            group.original_at = moved(group.original_at, from, to);
+        }
         true
     }
 

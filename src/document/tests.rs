@@ -246,3 +246,17 @@ fn restore_rejects_whitespace_groups_and_sanitizes_choices() {
         "dropped whitespace original must be marked removed"
     );
 }
+
+#[test]
+fn moving_choices_after_removing_original_keeps_original_at_normalized() {
+    let mut draft = Draft::new("a");
+    let id = draft.group(0..1, Scope::Word).unwrap();
+    draft.add_choice(id, "b", ChoiceSource::Writer);
+    draft.add_choice(id, "c", ChoiceSource::Ai);
+    draft.remove_choice(id, 0, 1).unwrap();
+    assert!(draft.move_choice(id, 1, 0));
+
+    let saved = serde_json::to_string(&draft.snapshot()).unwrap();
+    let restored = Draft::restore(serde_json::from_str(&saved).unwrap()).unwrap();
+    assert_eq!(restored.alternatives(), draft.alternatives());
+}
