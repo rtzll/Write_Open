@@ -24,6 +24,12 @@ use crate::document::Scope;
 pub(crate) use models::{ModelCatalog, ModelRef, load_models, test_model, warm_up};
 pub(crate) use transport::Cancellation;
 
+#[cfg(test)]
+pub(crate) type TestProvider = std::sync::mpsc::Sender<(
+    Cancellation,
+    std::sync::mpsc::Sender<Result<String, SuggestError>>,
+)>;
+
 pub const PASSAGE_LIMIT: usize = 8_192;
 const CONTEXT_LIMIT: usize = 1024;
 pub const REVIEW_LIMIT: usize = 32 * 1024;
@@ -149,6 +155,14 @@ fn generate_text(
     model: Option<&ModelRef>,
     cancel: &Cancellation,
 ) -> Result<String, SuggestError> {
+    #[cfg(test)]
+    if let Some(provider) = cancel.provider() {
+        let (send, receive) = std::sync::mpsc::channel();
+        provider
+            .send((cancel.clone(), send))
+            .map_err(|_| SuggestError::Cancelled)?;
+        return receive.recv().unwrap_or(Err(SuggestError::Cancelled));
+    }
     let deadline = Instant::now() + REQUEST_BUDGET;
     registered_service(deadline, cancel)?.generate(prompt, model, deadline, cancel)
 }

@@ -74,7 +74,7 @@ impl State {
         let status = if passage.len() > opencode::REVIEW_LIMIT {
             ReviewStatus::Notice(AiNotice::Failure(SuggestError::PassageTooLong))
         } else {
-            let cancel = Cancellation::default();
+            let cancel = self.generation_token();
             let model = self.opencode_model().cloned();
             self.ai_review.latest.request(
                 (passage.clone(), cancel.clone()),

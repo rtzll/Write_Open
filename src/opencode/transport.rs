@@ -20,6 +20,8 @@ pub(crate) struct Cancellation(Arc<WaitState>);
 
 #[derive(Default)]
 struct WaitState {
+    #[cfg(test)]
+    provider: Option<super::TestProvider>,
     state: Mutex<Active>,
     wake: Condvar,
 }
@@ -31,6 +33,19 @@ struct Active {
 }
 
 impl Cancellation {
+    #[cfg(test)]
+    pub(crate) fn for_provider(provider: super::TestProvider) -> Self {
+        Self(Arc::new(WaitState {
+            provider: Some(provider),
+            ..WaitState::default()
+        }))
+    }
+
+    #[cfg(test)]
+    pub(super) fn provider(&self) -> Option<&super::TestProvider> {
+        self.0.provider.as_ref()
+    }
+
     pub(crate) fn cancel(&self) {
         let socket = {
             let mut active = self.0.state.lock().unwrap();

@@ -6,6 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tear_host::{Choice, Failure, Host, HostCtx, Hosts, Test, TestInfo, World};
 
+mod ai;
 mod history;
 
 pub(super) trait Scenario: Sized + Send + 'static {
@@ -91,6 +92,7 @@ fn serve() {
     }
     tear_host::serve_tests(vec![
         Box::new(Model::<super::files::tear::Files>(PhantomData)),
+        Box::new(Model::<ai::Ai>(PhantomData)),
         Box::new(Model::<history::History>(PhantomData)),
     ])
     .unwrap();
@@ -123,6 +125,27 @@ fn recovery_follows_an_edit_during_a_save_and_a_failed_snapshot() {
         EarlyPoll,
         Autosave,
         Quit,
+    ]);
+}
+
+#[test]
+fn a_cancelled_suggestion_can_finish_during_a_retry_and_a_review() {
+    use ai::{Action::*, Ai};
+    exercise::<Ai>([
+        Suggest,
+        CancelSuggest,
+        ReviewDraft,
+        Suggest,
+        LateReply,
+        AnswerSuggest,
+        AnswerReview,
+        Poll,
+        Apply,
+        SwitchDraft,
+        ReviewDraft,
+        AnswerReview,
+        Edit,
+        Poll,
     ]);
 }
 

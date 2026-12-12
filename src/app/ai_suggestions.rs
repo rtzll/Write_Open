@@ -14,6 +14,8 @@ type Suggestions = Result<Vec<String>, SuggestError>;
 #[derive(Default)]
 pub(super) struct AiSuggestions {
     enabled: bool,
+    #[cfg(test)]
+    pub(super) provider: Option<opencode::TestProvider>,
     latest: Latest<Suggestions>,
     status: Status,
     warm_up: WarmUp,
@@ -78,6 +80,14 @@ impl Target {
 }
 
 impl State {
+    pub(super) fn generation_token(&self) -> Cancellation {
+        #[cfg(test)]
+        if let Some(provider) = &self.ai.provider {
+            return Cancellation::for_provider(provider.clone());
+        }
+        Cancellation::default()
+    }
+
     pub fn enable_opencode(&mut self) {
         self.ai.enabled = true;
         self.warm_up_opencode();
@@ -158,7 +168,7 @@ impl State {
             self.ai.status =
                 Status::Notice(target, AiNotice::Failure(SuggestError::PassageTooLong));
         } else {
-            let cancel = Cancellation::default();
+            let cancel = self.generation_token();
             let model = self.opencode_model().cloned();
             self.ai.latest.request(
                 (target.scope, target.rewrite.clone(), cancel.clone()),
