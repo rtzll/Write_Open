@@ -8,6 +8,7 @@ use tear_host::{Choice, Failure, Host, HostCtx, Hosts, Test, TestInfo, World};
 
 mod ai;
 mod history;
+mod workspace;
 
 pub(super) trait Scenario: Sized + Send + 'static {
     const ID: &'static str;
@@ -94,6 +95,7 @@ fn serve() {
         Box::new(Model::<super::files::tear::Files>(PhantomData)),
         Box::new(Model::<ai::Ai>(PhantomData)),
         Box::new(Model::<history::History>(PhantomData)),
+        Box::new(Model::<workspace::Workspace>(PhantomData)),
     ])
     .unwrap();
 }
@@ -165,5 +167,14 @@ fn editing_after_undo_starts_a_new_history_branch() {
         UndoText,
         RedoText,
         Add,
+    ]);
+}
+
+#[test]
+fn stashing_and_cycling_shift_marks_and_dismiss_stale_reviews() {
+    use workspace::{Action::*, Workspace};
+    exercise::<Workspace>([
+        Ghost, Proofread, Stash, Cycle, Reload, Insert, Proofread, Keep, Apply, Proofread, Apply,
+        Ghost, Reload,
     ]);
 }
