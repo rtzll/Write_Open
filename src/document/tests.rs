@@ -86,6 +86,28 @@ fn variant_shifts_other_ranges_and_fixes_indefinite_article_with_undo() {
 }
 
 #[test]
+fn large_drafts_keep_alternatives_across_article_changes_and_undo() {
+    let tail = "A fox.";
+    for size in [128 * 1024 - 1, 128 * 1024, 128 * 1024 + 1, 1024 * 1024] {
+        let text = format!("{}\n{tail}", "x".repeat(size - tail.len() - 1));
+        let mut draft = Draft::new(&text);
+        let word = draft.group(size - 4..size - 1, Scope::Word).unwrap();
+        draft.add_choice(word, "otter", ChoiceSource::Ai);
+        let before = draft.alternatives.clone();
+        assert!(draft.choose(word, 1, false));
+        assert!(draft.editor.text.ends_with("An otter."));
+        let after = draft.alternatives.clone();
+        draft.editor.undo();
+        draft.sync_input(true);
+        assert!(draft.editor.text == text);
+        assert_eq!(draft.alternatives, before, "undo for {size} bytes");
+        draft.editor.redo();
+        draft.sync_input(true);
+        assert_eq!(draft.alternatives, after, "redo for {size} bytes");
+    }
+}
+
+#[test]
 fn ghost_and_variants_round_trip_with_whitespace_and_unicode() {
     let mut draft = Draft::new("\nSketch\n\nA café.\n\n");
     let id = draft.group(1..7, Scope::Word).unwrap();

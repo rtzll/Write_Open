@@ -1,5 +1,6 @@
 use std::{
     collections::{HashSet, VecDeque},
+    hash::{DefaultHasher, Hasher},
     ops::Range,
     sync::Arc,
 };
@@ -175,6 +176,12 @@ impl Alternatives {
         }
     }
 
+    fn matches_text(&self, text: &str) -> bool {
+        self.choices
+            .get(self.selected)
+            .is_some_and(|choice| text.get(self.range.clone()) == Some(choice.text.as_str()))
+    }
+
     #[cfg(test)]
     pub fn original(&self) -> Option<&Choice> {
         self.original_index().map(|index| &self.choices[index])
@@ -202,8 +209,16 @@ pub struct FileDocument {
 }
 
 struct Revision {
-    text: String,
+    fingerprint: u64,
     alternatives: Vec<Alternatives>,
+}
+
+// Rune already stores the text changes. Use this only to find the end of a
+// coalesced edit, then verify every selected passage against the restored text.
+fn fingerprint(text: &str) -> u64 {
+    let mut hash = DefaultHasher::new();
+    hash.write(text.as_bytes());
+    hash.finish()
 }
 
 // Rune owns the text history. Keep metadata on the matching side of the cursor:
@@ -296,10 +311,7 @@ impl Draft {
             .filter_map(|mut a| {
                 if !valid_range(&file.text, &a.range)
                     || file.text[a.range.clone()].trim().is_empty()
-                    || !a
-                        .choices
-                        .get(a.selected)
-                        .is_some_and(|choice| choice.text == file.text[a.range.clone()])
+                    || !a.matches_text(&file.text)
                     || a.id == 0
                     || !ids.insert(a.id)
                 {
@@ -662,11 +674,6 @@ impl Draft {
         if self.editor.text == self.last_text {
             return None;
         }
-        if self.last_text.len() > 128 * 1024 {
-            history.undo.clear();
-            history.redo.clear();
-            return None;
-        }
         if self.alternatives.is_empty() && history.undo.is_empty() && history.redo.is_empty() {
             return None;
         }
@@ -678,8 +685,14 @@ impl Draft {
         // One native undo can consume several coalesced keystrokes.
         let mut restored = None;
         if replay {
+            let target = fingerprint(&self.editor.text);
             while let Some(step) = from.pop_back() {
-                if step.text == self.editor.text {
+                if step.fingerprint == target
+                    && step
+                        .alternatives
+                        .iter()
+                        .all(|a| a.matches_text(&self.editor.text))
+                {
                     restored = Some(step.alternatives.clone());
                     break;
                 }
@@ -689,7 +702,7 @@ impl Draft {
             to.pop_front();
         }
         to.push_back(Arc::new(Revision {
-            text: self.last_text.clone(),
+            fingerprint: fingerprint(&self.last_text),
             alternatives: self.alternatives.clone(),
         }));
         restored
