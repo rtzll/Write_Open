@@ -316,10 +316,34 @@ fn assert_draft_invariants(draft: &Draft, step: &str) {
     }
 }
 
-#[ephyra::test(gen = (draft_text_gen(), draft_text_gen()), tests = 2_000)]
-fn changed_range_transforms_before_into_after(pair: (String, String)) {
-    let (before, after) = pair;
-    let (range, new_len) = changed_range(&before, &after);
+#[ephyra::test(gen = draft_text_gen(), tests = 500)]
+fn repeated_passages_keep_annotations_on_the_original_copy(fragment: String) {
+    let passage = format!("é{fragment}👩‍💻\n");
+    let n = passage.len();
+    let mut draft = Draft::new(&passage.repeat(2));
+    let first = draft.group(0..n - 1, Scope::Paragraph).unwrap();
+    draft.add_choice(first, "one", ChoiceSource::Writer);
+    let second = draft.group(n..2 * n - 1, Scope::Paragraph).unwrap();
+    draft.add_choice(second, "two", ChoiceSource::Ai);
+
+    draft.editor.set_caret(0);
+    draft.editor.insert(&passage);
+    draft.sync_input(false);
+    assert_eq!(draft.find(first).unwrap().range, n..2 * n - 1);
+    assert_eq!(draft.find(second).unwrap().range, 2 * n..3 * n - 1);
+
+    draft.editor.set_selection(0, 2 * n);
+    draft.editor.insert("");
+    draft.sync_input(false);
+    assert!(draft.find(first).is_none());
+    assert_eq!(draft.find(second).unwrap().range, 0..n - 1);
+}
+
+#[ephyra::test(gen = (draft_text_gen(), draft_text_gen(), gens::int(0usize..=128)), tests = 2_000)]
+fn changed_range_transforms_before_into_after(case: (String, String, usize)) {
+    let (before, after, index) = case;
+    let caret = char_boundary_at(&after, index);
+    let (range, new_len) = changed_range(&before, &after, Some(caret));
     assert!(
         before.get(range.clone()).is_some(),
         "changed_range returned invalid range {range:?} for {before:?}"

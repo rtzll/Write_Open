@@ -630,7 +630,9 @@ impl Draft {
         if let Some(alternatives) = restored {
             self.alternatives = alternatives;
         } else {
-            let (range, len) = changed_range(&self.last_text, &self.editor.text);
+            let caret =
+                (!undoing && self.editor.anchor == self.editor.focus).then_some(self.editor.focus);
+            let (range, len) = changed_range(&self.last_text, &self.editor.text, caret);
             self.remap(range, len, None);
             self.refresh_choices();
         }
@@ -727,7 +729,18 @@ fn valid_range(text: &str, range: &Range<usize>) -> bool {
     range.start < range.end && text.get(range.clone()).is_some()
 }
 
-fn changed_range(before: &str, after: &str) -> (Range<usize>, usize) {
+fn changed_range(before: &str, after: &str, caret: Option<usize>) -> (Range<usize>, usize) {
+    // Pasting or deleting a repeated passage can give several equally short diffs.
+    // Prefer the one ending at the caret if it explains the entire edit.
+    if let Some(at) = caret
+        && let Some(suffix) = after.get(at..)
+        && let Some(head) = before.strip_suffix(suffix)
+    {
+        let start = at.min(head.len());
+        if before.as_bytes()[..start] == after.as_bytes()[..start] {
+            return (start..head.len(), at - start);
+        }
+    }
     let prefix = before
         .chars()
         .zip(after.chars())
