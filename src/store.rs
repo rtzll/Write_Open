@@ -95,23 +95,36 @@ pub fn json(path: &Path, value: &impl Serialize) -> Result<(), String> {
 }
 
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic(path, |file| file.write_all(bytes))
+}
+
+fn write_atomic(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let temp = parent.join(format!(
-        ".write-open-{}-{}.tmp",
-        std::process::id(),
-        SERIAL.fetch_add(1, Ordering::Relaxed),
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    // A previous process with the same PID may have stopped before rename.
+    // Keep exclusive creation and leave any existing file untouched.
+    let (temp, mut file) = loop {
+        let temp = parent.join(format!(
+            ".write-open-{}-{}.tmp",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed),
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+        {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = fill(&mut file).and_then(|_| file.sync_all());
     drop(file);
     let result = result.and_then(|_| fs::rename(&temp, path));
     if result.is_err() {
