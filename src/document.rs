@@ -33,7 +33,7 @@ impl Scope {
     }
 
     pub fn at(self, text: &str, caret: usize) -> Range<usize> {
-        let caret = caret.min(text.len());
+        let caret = text.floor_char_boundary(caret);
         let contains = |start: usize, len: usize| start <= caret && caret <= start + len;
         let found = match self {
             Self::Word => text

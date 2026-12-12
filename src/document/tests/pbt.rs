@@ -359,14 +359,15 @@ fn changed_range_transforms_before_into_after(case: (String, String, usize)) {
 #[ephyra::test(gen = (draft_text_gen(), gens::int(0usize..=128), ephyra::any::<GenScope>()), tests = 2_000)]
 fn scope_at_always_returns_valid_trimmed_utf8_range(case: (String, usize, GenScope)) {
     let (text, raw_caret, scope) = case;
-    let caret = char_boundary_at(&text, raw_caret);
     let scope = Scope::from(scope);
-    let range = scope.at(&text, caret);
-    assert!(range.start <= range.end);
-    let slice = text
-        .get(range.clone())
-        .expect("Scope::at returned non-UTF-8 or out-of-bounds range");
-    assert_eq!(slice.trim(), slice, "Scope::at should return trimmed range");
+    for caret in [char_boundary_at(&text, raw_caret), raw_caret] {
+        let range = scope.at(&text, caret);
+        assert!(range.start <= range.end);
+        let slice = text
+            .get(range)
+            .expect("Scope::at returned non-UTF-8 or out-of-bounds range");
+        assert_eq!(slice.trim(), slice, "Scope::at should return trimmed range");
+    }
     let _ = Scope::infer(&text);
 }
 
