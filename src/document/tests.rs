@@ -262,3 +262,43 @@ fn moving_choices_after_removing_original_keeps_original_at_normalized() {
 }
 
 mod pbt;
+
+#[test]
+fn repeated_wording_uses_the_choices_at_that_undo_step() {
+    let mut draft = Draft::new("fox");
+    let id = draft.group(0..3, Scope::Word).unwrap();
+    draft.add_choice(id, "wolf", ChoiceSource::Writer);
+    let initial = draft.alternatives.clone();
+    assert!(draft.choose(id, 1, false));
+    assert!(draft.choose(id, 0, false));
+    draft.add_choice(id, "hare", ChoiceSource::Ai);
+    let later = draft.alternatives.clone();
+    assert!(draft.choose(id, 2, false));
+    for _ in 0..3 {
+        draft.editor.undo();
+        draft.sync_input(true);
+    }
+    assert_eq!(draft.editor.text, "fox");
+    assert_eq!(draft.alternatives, initial);
+    for _ in 0..2 {
+        draft.editor.redo();
+        draft.sync_input(true);
+    }
+    assert_eq!(draft.editor.text, "fox");
+    assert_eq!(draft.alternatives, later);
+}
+
+#[test]
+fn undo_does_not_resurrect_a_deleted_group_with_the_same_text() {
+    let mut draft = Draft::new("red fox");
+    let old = draft.group(4..7, Scope::Word).unwrap();
+    draft.add_choice(old, "wolf", ChoiceSource::Writer);
+    draft.replace(0..0, "a ");
+    draft.replace(0..9, "plain");
+    draft.replace(0..5, "red fox");
+    draft.replace(7..7, "!");
+    draft.editor.undo();
+    draft.sync_input(true);
+    assert_eq!(draft.editor.text, "red fox");
+    assert!(draft.alternatives.is_empty());
+}

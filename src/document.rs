@@ -1,6 +1,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     ops::Range,
+    sync::Arc,
 };
 
 use rune::{MarkRange, TextEdit};
@@ -205,9 +206,18 @@ struct Revision {
     alternatives: Vec<Alternatives>,
 }
 
+// Rune owns the text history. Keep metadata on the matching side of the cursor:
+// the same text can occur on either side with different choices (or none).
+#[derive(Clone, Default)]
+struct Revisions {
+    undo: VecDeque<Arc<Revision>>,
+    redo: VecDeque<Arc<Revision>>,
+    rune_redo: usize,
+}
+
 pub(crate) struct ChoiceRemoval {
     alternatives: Vec<Alternatives>,
-    editor: Option<Box<TextEdit>>,
+    editor: Option<Box<(TextEdit, Revisions)>>,
 }
 
 pub struct Replacement<'a> {
@@ -241,7 +251,7 @@ pub struct Draft {
     pub overflow: TextEdit,
     alternatives: Vec<Alternatives>,
     last_text: String,
-    revisions: VecDeque<Revision>,
+    revisions: Revisions,
     next_id: u64,
 }
 
@@ -254,7 +264,7 @@ impl Draft {
             overflow: TextEdit::new(""),
             alternatives: Vec::new(),
             last_text: text.into(),
-            revisions: VecDeque::new(),
+            revisions: Revisions::default(),
             next_id: 1,
         }
     }
@@ -484,7 +494,8 @@ impl Draft {
         })?;
         let removal = ChoiceRemoval {
             alternatives: self.alternatives.clone(),
-            editor: (group.selected == index).then(|| Box::new(self.editor.clone())),
+            editor: (group.selected == index)
+                .then(|| Box::new((self.editor.clone(), self.revisions.clone()))),
         };
         if removal.editor.is_some() && !self.choose(id, fallback, true) {
             return None;
@@ -527,7 +538,8 @@ impl Draft {
     pub fn replay_choice_removal(&mut self, removal: &mut ChoiceRemoval) {
         if let Some(editor) = &mut removal.editor {
             // Swap Rune's history with its text so a new branch cannot replay a stale removal.
-            std::mem::swap(&mut self.editor, editor.as_mut());
+            std::mem::swap(&mut self.editor, &mut editor.0);
+            std::mem::swap(&mut self.revisions, &mut editor.1);
             self.last_text.clone_from(&self.editor.text);
         }
         std::mem::swap(&mut self.alternatives, &mut removal.alternatives);
@@ -572,6 +584,7 @@ impl Draft {
         self.editor.set_selection(range.start, range.end);
         self.editor
             .set_color(if ghosting { Some(GHOST_INK) } else { None });
+        self.sync_input(false);
         self.editor.set_caret(range.end);
         true
     }
@@ -593,7 +606,6 @@ impl Draft {
             return false;
         }
 
-        self.remember();
         self.editor.undo_group(|editor| {
             // Editing from the end keeps all earlier byte offsets valid.
             for edit in edits.iter().rev() {
@@ -601,6 +613,7 @@ impl Draft {
                 editor.insert(edit.text);
             }
         });
+        self.track_history(false);
         for edit in edits.iter().rev() {
             self.remap(edit.range.clone(), edit.text.len(), edit.keep_group);
         }
@@ -610,19 +623,10 @@ impl Draft {
     }
 
     pub fn sync_input(&mut self, undoing: bool) {
+        let restored = self.track_history(undoing);
         if self.last_text == self.editor.text {
             return;
         }
-        let restored = undoing
-            .then(|| {
-                self.revisions
-                    .iter()
-                    .rev()
-                    .find(|r| r.text == self.editor.text)
-                    .map(|r| r.alternatives.clone())
-            })
-            .flatten();
-        self.remember();
         if let Some(alternatives) = restored {
             self.alternatives = alternatives;
         } else {
@@ -633,17 +637,50 @@ impl Draft {
         self.last_text.clone_from(&self.editor.text);
     }
 
-    fn remember(&mut self) {
-        if self.last_text.len() > 128 * 1024 || self.alternatives.is_empty() {
-            return;
+    fn track_history(&mut self, undoing: bool) -> Option<Vec<Alternatives>> {
+        let history = &mut self.revisions;
+        let redo = self.editor.history_len().1;
+        let previous = std::mem::replace(&mut history.rune_redo, redo);
+        let undo = redo > previous;
+        let replay = undo || (undoing && redo < previous);
+        if !replay && redo == 0 {
+            history.redo.clear();
         }
-        if self.revisions.len() == 32 {
-            self.revisions.pop_front();
+        // A formatting-only step can move Rune's cursor without changing any ranges.
+        if self.editor.text == self.last_text {
+            return None;
         }
-        self.revisions.push_back(Revision {
+        if self.last_text.len() > 128 * 1024 {
+            history.undo.clear();
+            history.redo.clear();
+            return None;
+        }
+        if self.alternatives.is_empty() && history.undo.is_empty() && history.redo.is_empty() {
+            return None;
+        }
+        let (from, to) = if undo {
+            (&mut history.undo, &mut history.redo)
+        } else {
+            (&mut history.redo, &mut history.undo)
+        };
+        // One native undo can consume several coalesced keystrokes.
+        let mut restored = None;
+        if replay {
+            while let Some(step) = from.pop_back() {
+                if step.text == self.editor.text {
+                    restored = Some(step.alternatives.clone());
+                    break;
+                }
+            }
+        }
+        if to.len() == 32 {
+            to.pop_front();
+        }
+        to.push_back(Arc::new(Revision {
             text: self.last_text.clone(),
             alternatives: self.alternatives.clone(),
-        });
+        }));
+        restored
     }
 
     fn remap(&mut self, change: Range<usize>, new_len: usize, preserve: Option<u64>) {
