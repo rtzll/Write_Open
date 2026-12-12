@@ -265,6 +265,7 @@ impl State {
             return;
         }
         let model = self.opencode_model().cloned();
+        let cancel = self.generation_token();
         let Some(Overlay::AiSettings(panel)) = &mut self.overlay else {
             return;
         };
@@ -274,7 +275,6 @@ impl State {
         if matches!(test, ModelTest::Running(_)) {
             return;
         }
-        let cancel = Cancellation::default();
         self.ai_settings
             .latest
             .request(cancel.clone(), move |cancel| {

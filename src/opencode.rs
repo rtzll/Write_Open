@@ -25,10 +25,14 @@ pub(crate) use models::{ModelCatalog, ModelRef, load_models, test_model, warm_up
 pub(crate) use transport::Cancellation;
 
 #[cfg(test)]
-pub(crate) type TestProvider = std::sync::mpsc::Sender<(
-    Cancellation,
-    std::sync::mpsc::Sender<Result<String, SuggestError>>,
-)>;
+pub(crate) struct TestCall {
+    pub token: Cancellation,
+    pub model: Option<String>,
+    pub reply: std::sync::mpsc::Sender<Result<String, SuggestError>>,
+}
+
+#[cfg(test)]
+pub(crate) type TestProvider = std::sync::mpsc::Sender<TestCall>;
 
 pub const PASSAGE_LIMIT: usize = 8_192;
 const CONTEXT_LIMIT: usize = 1024;
@@ -159,7 +163,11 @@ fn generate_text(
     if let Some(provider) = cancel.provider() {
         let (send, receive) = std::sync::mpsc::channel();
         provider
-            .send((cancel.clone(), send))
+            .send(TestCall {
+                token: cancel.clone(),
+                model: model.map(ModelRef::key),
+                reply: send,
+            })
             .map_err(|_| SuggestError::Cancelled)?;
         return receive.recv().unwrap_or(Err(SuggestError::Cancelled));
     }

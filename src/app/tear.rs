@@ -178,3 +178,27 @@ fn stashing_and_cycling_shift_marks_and_dismiss_stale_reviews() {
         Ghost, Reload,
     ]);
 }
+
+#[test]
+fn model_selection_and_draft_switches_isolate_pending_ai_edits() {
+    use ai::{Action::*, Ai};
+    exercise::<Ai>([
+        TestModel,
+        AnswerTest,
+        Poll,
+        Suggest,
+        SwitchModel,
+        ReviewDraft,
+        TestModel,
+        SwitchModel,
+        LateReply,
+        AnswerSuggest,
+        Poll,
+        UseSuggestion,
+        LateReply,
+        ReviewDraft,
+        AnswerReview,
+        SwitchDraft,
+        Poll,
+    ]);
+}
