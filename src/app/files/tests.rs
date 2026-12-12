@@ -435,3 +435,65 @@ fn closing_after_save_as_needs_recovery_with_the_new_path() {
     assert_eq!(s.request_close(tx), CloseResponse::Defer);
     assert!(s.needs_exit_confirmation());
 }
+
+#[test]
+fn restart_after_a_save_before_the_ui_acknowledgement_uses_the_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.writeopen");
+    let session = dir.path().join("session.json");
+    let tx = &mut Tx::default();
+    let mut s = State::new(Draft::new("Original"));
+    s.restore_session(session.clone()).unwrap();
+    s.save_to(path, tx);
+    s.finish_writes(tx);
+    s.start_file_worker(crate::application(State::demo).handle());
+    edited(&mut s, tx);
+    s.save_current(tx);
+    s.file_worker.as_ref().unwrap().drain();
+    drop(s); // No UI acknowledgement and no shutdown flush.
+    let mut reopened = State::demo();
+    reopened.restore_session(session).unwrap();
+    assert_eq!(reopened.draft.editor.text, "Edited. Original");
+    assert!(!reopened.dirty());
+}
+
+#[test]
+fn broken_sessions_are_preserved_while_the_writer_continues() {
+    for bytes in [
+        br#"{"document":{"version":1,"text":"cut"#.as_slice(),
+        br#"{"document":{"version":2,"text":"future"},"dirty":true}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        std::fs::write(&path, bytes).unwrap();
+        let mut s = State::new(Draft::new("safe"));
+        assert!(s.restore_session(path.clone()).is_err());
+        let tx = &mut Tx::default();
+        edited(&mut s, tx);
+        assert_eq!(s.request_quit(tx), QuitResponse::Defer);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        assert_eq!(s.draft.editor.text, "Edited. safe");
+    }
+}
+
+#[test]
+fn unsaved_session_edits_take_priority_over_an_existing_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.writeopen");
+    let session = dir.path().join("session.json");
+    store::save(&path, &Draft::new("Saved").snapshot()).unwrap();
+    store::json(
+        &session,
+        &Session {
+            document: Draft::new("Still writing").snapshot(),
+            path: Some(path.clone()),
+            dirty: true,
+        },
+    )
+    .unwrap();
+    let mut s = State::demo();
+    s.restore_session(session).unwrap();
+    assert_eq!(s.draft.editor.text, "Still writing");
+    assert!(s.dirty());
+    assert_eq!(store::open(&path).unwrap().0.editor.text, "Saved");
+}

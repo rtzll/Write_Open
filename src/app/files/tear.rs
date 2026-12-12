@@ -33,6 +33,7 @@ pub(in crate::app) enum Action {
     Flush,
     Close,
     Quit,
+    Restart,
 }
 
 fn io_failure(error: impl ToString) -> Failure {
@@ -122,6 +123,9 @@ impl Scenario for Files {
             actions.extend([EarlyPoll, FailAutosave].map(Choice::exact));
             actions.push(Choice::exact(Autosave).weight(3));
         }
+        if self.path("session.json").exists() {
+            actions.push(Choice::exact(Restart).weight(2));
+        }
         actions
     }
 
@@ -136,6 +140,24 @@ impl Scenario for Files {
         let revision = s.revision;
         let dirty = s.dirty();
         match action {
+            Restart => {
+                // Discard the UI and queued completions without running the quit hook.
+                // settle() has finished disk I/O, including any unacknowledged save.
+                let path = self.path("session.json");
+                let mut fresh = State::new(Draft::new(""));
+                fresh.restore_session(path).map_err(io_failure)?;
+                fresh.start_file_worker(crate::application(State::demo).handle());
+                if let Some(error) = &fresh.error {
+                    return Err(io_failure(error));
+                }
+                self.state = fresh;
+                let durable = self.session()?.unwrap();
+                expect_eq!("restored-dirty", self.state.dirty(), durable.dirty);
+                if durable.dirty {
+                    self.check_session()?;
+                }
+                return Ok(());
+            }
             Type | Note => {
                 self.edits += 1;
                 let text = format!(" 🌱{}", self.edits);

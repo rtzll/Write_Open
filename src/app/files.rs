@@ -153,7 +153,21 @@ impl State {
             path: session.path.clone(),
         });
         if let Some(session) = session {
-            self.draft = Draft::restore(session.document)?;
+            // A save can reach disk before its completion updates the session.
+            // The file is authoritative only when recovery has no unsaved edits.
+            let snapshot = Draft::restore(session.document)?;
+            self.draft = if !session.dirty
+                && let Some(file) = &session.path
+                && file
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("writeopen"))
+                && file.is_file()
+                && let Ok((latest, _)) = store::open(file)
+            {
+                latest
+            } else {
+                snapshot
+            };
             self.origin = session.path.map_or(Origin::Untitled, Origin::File);
             self.saved = (!session.dirty).then_some(self.revision);
         }
