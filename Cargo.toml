@@ -35,3 +35,5 @@ winit = { git = "https://github.com/anomalyco/rune", rev = "8a40d595204b5cdf53df
 
 [dev-dependencies]
 ephyra = { version = "0.0.1", features = ["coverage"] }
+tear-host = { git = "https://github.com/anomalyco/tear", rev = "e8c9fd336f85c892714818a180f191b2e4f6d444" }
+tempfile = "3"
