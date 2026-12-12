@@ -62,7 +62,9 @@ Write_Open works fully offline without AI. Connect a local [OpenCode](https://op
 
 ---
 
-For code layout, `.writeopen` format details, tests, and recording the demo, see [ARCHITECTURE.md](ARCHITECTURE.md).
+Run `cargo test --locked` for the Rust suite and `./scripts/tear.sh` for generated sequences of file operations, AI requests, and edits. The [Tear guide](ARCHITECTURE.md#model-based-tests-with-tear) covers replaying failures and inspecting recordings.
+
+For code layout, `.writeopen` format details, and recording the demo, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## License
 
