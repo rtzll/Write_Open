@@ -595,26 +595,36 @@ impl Draft {
 
     /// Apply ordered, non-overlapping edits as a single Rune undo step.
     pub fn apply_replacements(&mut self, edits: &[Replacement<'_>]) -> bool {
-        if edits.is_empty()
-            || edits
-                .iter()
-                .any(|edit| self.editor.text.get(edit.range.clone()).is_none())
-            || edits
-                .windows(2)
-                .any(|pair| pair[0].range.end > pair[1].range.start)
+        if edits
+            .windows(2)
+            .any(|pair| pair[0].range.end > pair[1].range.start)
         {
+            return false;
+        }
+        // Validate the entire batch before touching Rune. Replacing an unchanged
+        // passage would discard its nested alternatives without an undo step.
+        let mut changes = Vec::new();
+        for edit in edits.iter().rev() {
+            let Some(current) = self.editor.text.get(edit.range.clone()) else {
+                return false;
+            };
+            if current != edit.text {
+                changes.push(edit);
+            }
+        }
+        if changes.is_empty() {
             return false;
         }
 
         self.editor.undo_group(|editor| {
             // Editing from the end keeps all earlier byte offsets valid.
-            for edit in edits.iter().rev() {
+            for edit in &changes {
                 editor.set_selection(edit.range.start, edit.range.end);
                 editor.insert(edit.text);
             }
         });
         self.track_history(false);
-        for edit in edits.iter().rev() {
+        for edit in changes {
             self.remap(edit.range.clone(), edit.text.len(), edit.keep_group);
         }
         self.last_text.clone_from(&self.editor.text);

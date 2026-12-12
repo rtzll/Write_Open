@@ -128,6 +128,48 @@ fn an_invalid_range_rejects_the_entire_edit_batch() {
 }
 
 #[test]
+fn multiline_edits_preserve_nested_annotations_on_unchanged_passages() {
+    let line = "Café 👩‍💻";
+    let text = format!("{line}\nCold rain.");
+    let mut draft = Draft::new(&text);
+    let outer = draft.group(0..text.len(), Scope::Paragraph).unwrap();
+    draft.add_choice(outer, "An afternoon.", ChoiceSource::Writer);
+    let cafe = draft.group(0.."Café".len(), Scope::Word).unwrap();
+    draft.add_choice(cafe, "Bistro", ChoiceSource::Ai);
+    let rain = draft
+        .group(text.len() - 5..text.len() - 1, Scope::Word)
+        .unwrap();
+    draft.add_choice(rain, "mist", ChoiceSource::Writer);
+    draft.toggle_ghost(0.."Café".len());
+    let initial = draft.alternatives.clone();
+    let history = draft.editor.history_len();
+    let unchanged = || Replacement::new(0..line.len(), line);
+    assert!(!draft.apply_replacements(&[unchanged(), Replacement::new(0..5, "Tea")]));
+    assert!(!draft.apply_replacements(&[unchanged()]));
+    assert_eq!(draft.editor.history_len(), history);
+    assert_eq!(draft.alternatives, initial);
+
+    assert!(draft.apply_replacements(&[
+        unchanged(),
+        Replacement::new(line.len() + 1..text.len(), "雪。\nWarm tea."),
+    ]));
+    let expected = format!("{line}\n雪。\nWarm tea.");
+    assert_eq!(draft.editor.text, expected);
+    assert_eq!(draft.find(outer).unwrap().choices[0].text, expected);
+    assert_eq!(draft.find(cafe), Some(&initial[1]));
+    assert!(draft.find(rain).is_none());
+    assert_eq!(draft.ghost_marks().next().unwrap().range(), 0.."Café".len());
+    let edited = draft.alternatives.clone();
+    draft.editor.undo();
+    draft.sync_input(true);
+    assert_eq!(draft.editor.text, text);
+    assert_eq!(draft.alternatives, initial);
+    draft.editor.redo();
+    draft.sync_input(true);
+    assert_eq!(draft.alternatives, edited);
+}
+
+#[test]
 fn moving_a_choice_keeps_the_shown_version_and_the_original_across_reload() {
     let mut draft = Draft::new("A sketch.");
     let id = draft.group(2..8, Scope::Word).unwrap();
