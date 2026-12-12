@@ -162,8 +162,8 @@ fn editing_after_undo_starts_a_new_history_branch() {
         RedoRemoval,
         Type,
         RedoRemoval,
-        UndoTyping,
-        RedoTyping,
+        UndoText,
+        RedoText,
         Add,
     ]);
 }

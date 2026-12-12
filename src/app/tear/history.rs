@@ -30,10 +30,9 @@ pub(super) struct History {
     current: Versions,
     undo: Vec<Versions>,
     redo: Vec<Versions>,
-    // Consecutive typing groups use Rune's native history. At a branch the
-    // prior groups are out of scope, even if Rune still has earlier entries.
-    typing_undo: usize,
-    typing_redo: usize,
+    // Native text edits and choice removals have different undo commands.
+    text_undo: Vec<Versions>,
+    text_redo: Vec<Versions>,
     next: u32,
 }
 
@@ -47,8 +46,8 @@ pub(super) enum Action {
     UndoRemoval,
     RedoRemoval,
     Type,
-    UndoTyping,
-    RedoTyping,
+    UndoText,
+    RedoText,
 }
 
 impl Scenario for History {
@@ -73,8 +72,8 @@ impl Scenario for History {
             current,
             undo: vec![],
             redo: vec![],
-            typing_undo: 0,
-            typing_redo: 0,
+            text_undo: vec![],
+            text_redo: vec![],
             next: 0,
         })
     }
@@ -86,11 +85,11 @@ impl Scenario for History {
             actions.extend([Cycle, Reorder, RemoveOther].map(Choice::exact));
             actions.push(Choice::exact(RemoveCurrent).weight(3));
         }
-        if self.typing_undo > 0 {
-            actions.push(Choice::exact(UndoTyping).weight(5));
+        if !self.text_undo.is_empty() {
+            actions.push(Choice::exact(UndoText).weight(5));
         }
-        if self.typing_redo > 0 {
-            actions.push(Choice::exact(RedoTyping).weight(5));
+        if !self.text_redo.is_empty() {
+            actions.push(Choice::exact(RedoText).weight(5));
         }
         for (stack, action) in [(&self.undo, UndoRemoval), (&self.redo, RedoRemoval)] {
             actions.push(Choice::exact(action).weight(if stack.is_empty() { 1 } else { 6 }));
@@ -105,6 +104,18 @@ impl Scenario for History {
         let v = &mut self.current;
         let selected = v.words.iter().position(|w| *w == v.shown).unwrap();
         let n = v.words.len();
+        if matches!(action, Type | Cycle | Add) {
+            let mut before = v.clone();
+            // The composer registers the new choice before switching the wording.
+            if matches!(action, Add) {
+                before.words.push(format!("kitten{}", self.next + 1));
+            }
+            if self.text_undo.len() == 32 {
+                self.text_undo.remove(0);
+            }
+            self.text_undo.push(before);
+            self.text_redo.clear();
+        }
         match action {
             UndoRemoval | RedoRemoval => {
                 let redo = matches!(action, RedoRemoval);
@@ -121,8 +132,8 @@ impl Scenario for History {
                 return Ok(());
             }
             RemoveCurrent | RemoveOther => {
-                self.typing_undo = 0;
-                self.typing_redo = 0;
+                self.text_undo.clear();
+                self.text_redo.clear();
                 self.undo.push(v.clone());
                 if self.undo.len() > 16 {
                     self.undo.remove(0);
@@ -170,29 +181,23 @@ impl Scenario for History {
                 });
                 s.input_changed(tx);
                 v.prefix.push_str("雪 ");
-                self.typing_undo += 1;
-                self.typing_redo = 0;
             }
-            UndoTyping => {
-                s.draft.editor.undo();
+            UndoText | RedoText => {
+                let (from, to) = if matches!(action, UndoText) {
+                    s.draft.editor.undo();
+                    (&mut self.text_undo, &mut self.text_redo)
+                } else {
+                    s.draft.editor.redo();
+                    (&mut self.text_redo, &mut self.text_undo)
+                };
                 s.ui.undo_key = true;
                 s.input_changed(tx);
-                v.prefix.truncate(v.prefix.len() - "雪 ".len());
-                self.typing_undo -= 1;
-                self.typing_redo += 1;
-            }
-            RedoTyping => {
-                s.draft.editor.redo();
-                s.ui.undo_key = true;
-                s.input_changed(tx);
-                v.prefix.push_str("雪 ");
-                self.typing_undo += 1;
-                self.typing_redo -= 1;
+                to.push(std::mem::replace(v, from.pop().unwrap()));
             }
         }
-        if matches!(action, Cycle | Reorder | Add) {
-            self.typing_undo = 0;
-            self.typing_redo = 0;
+        if matches!(action, Reorder) {
+            self.text_undo.clear();
+            self.text_redo.clear();
         }
         self.undo.clear();
         self.redo.clear();
@@ -224,6 +229,6 @@ impl Scenario for History {
     fn snapshot(&self) -> Value {
         json!({"text": self.state.draft.editor.text, "alternatives": self.state.draft.alternatives(),
                "undo": self.undo.len(), "redo": self.redo.len(),
-               "typingUndo": self.typing_undo, "typingRedo": self.typing_redo})
+               "textUndo": self.text_undo.len(), "textRedo": self.text_redo.len()})
     }
 }
