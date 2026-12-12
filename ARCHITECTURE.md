@@ -40,10 +40,12 @@ Typing enters through Rune’s editor and calls `Draft::sync_input` to reconcile
 
 ## Draft and editor
 
-- **Alternatives** attach a stable group ID and one or more versions to a UTF-8 byte range. The selected version matches the text in that range. Choosing a word variant can also adjust a preceding English *a* or *an* in the same undo step. A bounded revision cache helps reconcile groups when Rune undoes or redoes text edits.
+- **Alternatives** attach a stable group ID and one or more versions to a UTF-8 byte range. The selected version matches the text in that range. Choosing a word variant can also adjust a preceding English *a* or *an* in the same undo step. When repeated passages make a paste or deletion ambiguous, the editor uses the caret to identify the edited copy. Batch replacements skip unchanged spans to preserve nested groups.
 - **Ghosts** are color marks in the main `TextEdit`. The words stay in the document and remain part of the word count and plain-text export.
 - **Overflow** has its own `TextEdit` and undo history. Moving a passage removes it from the draft and appends it to Overflow. Inserting a note copies it into the draft. Rune’s selection boxes make highlighted notes draggable, and both drag sources use Rune’s text hit-testing to find the insertion point.
 - **Lab** holds a preview against the current draft. Findings can highlight passages, suggest replacements, or propose cuts. Applying the included edits commits one undoable batch. Editing the draft clears the preview.
+
+Rune owns text undo and redo. The draft keeps up to 32 snapshots of alternatives in each direction so identical wording at different points can have different choices. A text fingerprint identifies where a coalesced edit ends without keeping a full copy of the draft per keystroke. The draft checks every selected passage against the restored text before reinstating the groups. When a snapshot is unavailable, the draft remaps the current ranges.
 
 ## Rendering and motion
 
@@ -70,6 +72,8 @@ Rune registers OpenMono Regular for the draft, sidebars, and shortcut labels. Ra
 **Draft files.** A `.writeopen` file is versioned JSON. Version 1 stores plain text, Rune’s rich-text HTML, ghost ranges, Overflow text, and groups with alternatives. The loader uses the HTML when its decoded text matches the saved plain text. Otherwise it restores the plain text and valid ghost ranges. It filters invalid or duplicate alternative groups. An imported UTF-8 text or Markdown file becomes a new draft that saves as `.writeopen`.
 
 **Session recovery.** Edits schedule a snapshot after a 650 ms pause on Rune’s `Tx::clock`, using `Tx::wake_at` to wake the poll hook. Only one recovery write can be in flight, so further edits schedule a snapshot of the latest state. Rune’s close and quit request hooks flush pending edits before deciding whether to show the save confirmation. An unsaved draft can close without confirmation once recovery has written its latest revision with the current file path. Save As can change the path while the revision stays the same. The session includes the draft, its file path if saved, and whether it has unsaved changes. On macOS the default is `~/Library/Application Support/Write_Open/Session.json`. Set `WRITE_OPEN_SESSION` to a separate path for isolated testing, or to an empty value to disable recovery.
+
+On restart, unsaved session edits take priority. For a clean session, the app opens the current `.writeopen` file when it can read and validate it, falling back to the snapshot otherwise. This covers a save that reached disk just before the app stopped. Each write creates a temporary file exclusively and skips any name left behind by a previous process.
 
 **Writes.** One worker processes desktop save, recovery, and export requests in order. It writes and syncs a temporary file in the destination directory, then renames it into place. Rune’s `AppHandle::update_if` delivers results to the UI thread. The saved draft revision determines whether the current document can be marked clean. Edits made during the write stay dirty. Each background open has its own request number, even for repeated reads of the same path. Saving to a path supersedes any pending reload of that path so an earlier read cannot replace the saved text.
 
@@ -101,7 +105,7 @@ Run `cargo test --locked opencode::tests -- --ignored` where the process can ope
 
 ### Model-based tests with Tear
 
-[The test host](src/app/tear.rs) drives Write_Open commands from the Rust unit-test binary. `cargo test --locked` exercises short paths through all three models. For generated sequences, [the runner](scripts/tear.sh) installs the matching [Tear](https://github.com/anomalyco/tear) CLI under `target/tear-tools` on first use. Both the CLI and the development dependency use the revision in `Cargo.toml`.
+[The test host](src/app/tear.rs) drives Write_Open commands from the Rust unit-test binary. `cargo test --locked` exercises short paths through all four models. For generated sequences, [the runner](scripts/tear.sh) installs the matching [Tear](https://github.com/anomalyco/tear) CLI under `target/tear-tools` on first use. Both the CLI and the development dependency use the revision in `Cargo.toml`.
 
 ```sh
 ./scripts/tear.sh
@@ -111,11 +115,14 @@ Run `cargo test --locked opencode::tests -- --ignored` where the process can ope
 
 | Model | What Tear varies | What must hold |
 | --- | --- | --- |
-| [`files`](src/app/files/tear.rs) | Edits, Overflow notes, save and open requests, failed writes, recovery deadlines, confirmations, close and quit requests | Clean drafts match disk. Older completions preserve new edits. An accepted exit with unsaved changes has a recoverable draft with the right path. |
-| [`ai`](src/app/tear/ai.rs) | Suggest and Lab requests, valid or malformed replies, cancellation, retries, focus and document changes | Late replies stay discarded. Suggestions carry AI provenance. Only applying a review may change the writer’s text on the AI’s behalf. |
-| [`history`](src/app/tear/history.rs) | Wording changes, reordering, inline and sidebar removals, typing, undo and redo | Text, UTF-8 ranges, selected wording and the original choice agree with a separate list of versions. New edits clear the removal redo history. |
+| [`files`](src/app/files/tear.rs) | Edits, Overflow notes, saves, opens, failed writes, recovery deadlines, confirmations, exit and restart | Clean drafts match disk. Older completions preserve new edits. A recovered draft has the right text and path. |
+| [`ai`](src/app/tear/ai.rs) | Suggest, Lab, model tests and switches, valid and malformed replies, cancellation, retries, focus and document changes | Requests use the selected model. Cancelled replies stay discarded. AI text enters the draft only when the writer chooses a suggestion or applies a review. |
+| [`history`](src/app/tear/history.rs) | Adding, cycling, reordering and removing versions, typing, native undo and redo, removal undo and redo | Text, UTF-8 ranges, selected wording and the original choice agree with a separate list of versions. New edits clear the removal redo history. |
+| [`workspace`](src/app/tear/workspace.rs) | Moving text to and from Overflow, ghost marks, switching alternatives, keeping and applying Lab findings, reloading JSON | Notes, marked text and choice provenance survive shifts and reloads. Draft changes dismiss stale previews. |
 
-File trials run the real worker in a temporary directory. Tear chooses when the UI processes each result in queue order. The AI model supplies synthetic responses before service discovery and waits for Rune’s worker wake before polling. It can cancel a request while the provider is working or after the reply lands. These tests exercise application-level ordering. Rune rendering and HTTP transport have their own tests above.
+File trials run the real worker in a temporary directory. Tear chooses when the UI processes each result in queue order. Restart drops the UI and pending acknowledgements after the worker finishes disk I/O. Separate [storage tests](src/store/tests.rs) interrupt child processes before and after the atomic rename.
+
+The AI model supplies synthetic responses before service discovery and waits for Rune’s worker wake before polling. It can cancel a request while the provider is working or after the reply lands. Rune rendering and HTTP transport have their own tests above.
 
 Tear shrinks a failure and prints a replay token. Keep the failing revision and model ID together with the token, since changing the available actions can change replay. Substitute the printed token for `TOKEN` and use the failing model’s name. The recording includes a standalone viewer in `target/tear-recording/index.html`.
 
@@ -124,7 +131,7 @@ Tear shrinks a failure and prints a replay token. Keep the failing revision and 
 ./scripts/tear.sh ai --seed 91 --runs 1 --record target/tear-ai
 ```
 
-To check the models themselves, run `./scripts/tear.sh --seed 314 --plant-bug`. This intentionally exits with code 1. Expect `stale-save-dirty`, `cancelled-token` and `removal-history` failures. Replay a planted failure with `--plant-bug`, then omit that option to check the same sequence against normal behavior.
+To check the models themselves, run `./scripts/tear.sh --seed 314 --plant-bug`. This intentionally exits with code 1. Expect `stale-save-dirty`, `cancelled-token`, `removal-history` and `overflow-notes` failures. Replay a planted failure with `--plant-bug`, then omit that option to check the same sequence against normal behavior.
 
 ### Visual checks
 
