@@ -372,3 +372,66 @@ fn a_newer_step_drops_an_open_that_is_still_reading() {
     });
     std::fs::remove_file(draft_path).unwrap();
 }
+
+#[test]
+fn saving_during_a_reload_does_not_install_the_older_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.writeopen");
+    let mut s = State::new(Draft::new("Original"));
+    let tx = &mut Tx::default();
+    s.save_to(path.clone(), tx);
+    s.start_file_worker(crate::application(State::demo).handle());
+    edited(&mut s, tx);
+    s.open_files(std::slice::from_ref(&path), tx);
+    s.discard_changes(tx);
+    // The read is queued ahead of the save, but neither result has reached the UI.
+    s.save_current(tx);
+    s.drain_file_worker(tx);
+    assert!(!s.dirty());
+    let saved = store::open(&path).unwrap().0;
+    assert_eq!(saved.editor.text, "Edited. Original");
+    assert_eq!(s.draft.editor.text, saved.editor.text);
+}
+
+#[test]
+fn a_second_reload_after_a_save_waits_for_its_own_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.writeopen");
+    let mut s = State::new(Draft::new("Original"));
+    let tx = &mut Tx::default();
+    s.save_to(path.clone(), tx);
+    s.start_file_worker(crate::application(State::demo).handle());
+    edited(&mut s, tx);
+    s.open_files(std::slice::from_ref(&path), tx);
+    s.discard_changes(tx);
+    s.save_current(tx);
+    s.open_files(std::slice::from_ref(&path), tx);
+    s.discard_changes(tx);
+    s.drain_file_worker(tx);
+    assert_eq!(s.draft.editor.text, "Edited. Original");
+    assert_eq!(s.revision.document, 1);
+    assert!(!s.dirty());
+}
+
+#[test]
+fn closing_after_save_as_needs_recovery_with_the_new_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = dir.path().join("session.json");
+    let mut s = State::new(Draft::new("Original"));
+    let tx = &mut Tx::default();
+    s.restore_session(session.clone()).unwrap();
+    s.start_file_worker(crate::application(State::demo).handle());
+    s.save_to(dir.path().join("first.writeopen"), tx);
+    edited(&mut s, tx);
+    // The edit reaches recovery before the UI learns the draft's new path.
+    s.poll_recovery(1.0, tx);
+    s.drain_file_worker(tx);
+    let old = store::load_session(&session).unwrap().unwrap();
+    assert_eq!(old.path, None);
+    assert!(s.path().is_some() && s.dirty());
+
+    // If refreshing that metadata fails, closing would reopen the draft as untitled.
+    s.recovery.as_mut().unwrap().path = dir.path().to_owned();
+    assert_eq!(s.request_close(tx), CloseResponse::Defer);
+    assert!(s.needs_exit_confirmation());
+}

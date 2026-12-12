@@ -22,6 +22,7 @@ pub(super) struct DraftRevision {
 pub(super) enum FileRequest {
     Open {
         path: PathBuf,
+        serial: u64,
     },
     Draft {
         path: PathBuf,
@@ -49,6 +50,7 @@ pub(super) enum FileRequest {
 pub(super) enum FileResult {
     Opened {
         path: PathBuf,
+        serial: u64,
         result: Box<Result<(Draft, Option<PathBuf>), String>>,
     },
     Draft {
@@ -58,6 +60,7 @@ pub(super) enum FileResult {
     Recovery {
         result: Result<(), String>,
         revision: DraftRevision,
+        draft_path: Option<PathBuf>,
     },
     Export(Result<(), io::Error>),
     AiPreferencesLoaded(io::Result<Preferences>),
@@ -67,7 +70,8 @@ pub(super) enum FileResult {
 impl FileRequest {
     pub fn run(self) -> FileResult {
         match self {
-            Self::Open { path } => FileResult::Opened {
+            Self::Open { path, serial } => FileResult::Opened {
+                serial,
                 result: Box::new(store::open(&path)),
                 path,
             },
@@ -86,6 +90,7 @@ impl FileRequest {
             } => FileResult::Recovery {
                 result: store::json(&path, &session),
                 revision,
+                draft_path: session.path,
             },
             Self::Export { path, text } => FileResult::Export(store::write(&path, text.as_bytes())),
             Self::LoadAiPreferences { path } => {

@@ -25,7 +25,13 @@ pub(crate) enum Origin {
 pub(super) struct Recovery {
     path: PathBuf,
     autosave: Autosave,
-    saved_revision: Option<DraftRevision>,
+    saved: Option<RecoveredDraft>,
+}
+
+// Save As can change the file associated with an edit without changing the edit itself.
+struct RecoveredDraft {
+    revision: DraftRevision,
+    path: Option<PathBuf>,
 }
 
 /// When the session file is next written. One write runs at a time; an edit made during it
@@ -95,6 +101,7 @@ pub(super) enum FileFlow {
     /// Reading `path` from disk for the draft at `revision`.
     Opening {
         path: PathBuf,
+        serial: u64,
         revision: DraftRevision,
     },
 }
@@ -141,7 +148,10 @@ impl State {
 
     fn restore_session(&mut self, path: PathBuf) -> Result<(), String> {
         let session = store::load_session(&path)?;
-        let saved_revision = session.as_ref().map(|_| self.revision);
+        let saved = session.as_ref().map(|session| RecoveredDraft {
+            revision: self.revision,
+            path: session.path.clone(),
+        });
         if let Some(session) = session {
             self.draft = Draft::restore(session.document)?;
             self.origin = session.path.map_or(Origin::Untitled, Origin::File);
@@ -151,7 +161,7 @@ impl State {
         self.recovery = Some(Recovery {
             path,
             autosave: Autosave::Idle,
-            saved_revision,
+            saved,
         });
         Ok(())
     }
@@ -266,7 +276,10 @@ impl State {
         let recovered = self
             .recovery
             .as_ref()
-            .is_some_and(|recovery| recovery.saved_revision == Some(self.revision));
+            .and_then(|recovery| recovery.saved.as_ref())
+            .is_some_and(|saved| {
+                saved.revision == self.revision && saved.path.as_deref() == self.path()
+            });
         if !self.dirty() || recovered {
             return false;
         }
@@ -317,13 +330,18 @@ impl State {
 
     fn apply_file_result(&mut self, result: FileResult, tx: &mut Tx, proceed: bool) -> bool {
         let error = match result {
-            FileResult::Opened { path, result } => {
+            FileResult::Opened {
+                path,
+                serial,
+                result,
+            } => {
                 let revision = match &self.flow {
                     FileFlow::Opening {
-                        path: opening,
+                        serial: active,
                         revision,
-                    } if *opening == path => *revision,
-                    // Something else happened since: a newer open, a new draft or a close.
+                        ..
+                    } if *active == serial => *revision,
+                    // A second read of the same path can have a save between the reads.
                     _ => return false,
                 };
                 self.flow = FileFlow::Idle;
@@ -367,10 +385,17 @@ impl State {
                     }
                 }
             }
-            FileResult::Recovery { result, revision } => {
+            FileResult::Recovery {
+                result,
+                revision,
+                draft_path,
+            } => {
                 if let Some(recovery) = &mut self.recovery {
                     if result.is_ok() {
-                        recovery.saved_revision = Some(revision);
+                        recovery.saved = Some(RecoveredDraft {
+                            revision,
+                            path: draft_path,
+                        });
                     }
                     if let Some(deadline) = recovery.autosave.finish() {
                         tx.wake_at(deadline);
@@ -468,11 +493,14 @@ impl State {
             Transition::Quit => tx.quit(),
             Transition::New => self.install(Draft::new(""), Origin::Untitled, true, tx),
             Transition::Open(path) => {
+                self.open_serial = self.open_serial.wrapping_add(1);
+                let serial = self.open_serial;
                 self.flow = FileFlow::Opening {
                     path: path.clone(),
+                    serial,
                     revision: self.revision,
                 };
-                self.queue_file(FileRequest::Open { path }, tx);
+                self.queue_file(FileRequest::Open { path, serial }, tx);
             }
             Transition::PickOpen => {
                 let options = FileDialogOptions {
@@ -543,6 +571,11 @@ impl State {
     }
 
     fn save_to(&mut self, path: PathBuf, tx: &mut Tx) {
+        // A pending reload read the file before this save. Installing it would mark
+        // the older text clean and detach the draft from the save's completion.
+        if matches!(&self.flow, FileFlow::Opening { path: opening, .. } if opening == &path) {
+            self.flow = FileFlow::Idle;
+        }
         self.queue_file(
             FileRequest::Draft {
                 path,

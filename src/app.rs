@@ -123,6 +123,7 @@ pub struct State {
     pub error: Option<String>,
     recovery: Option<Recovery>,
     file_worker: Option<FileWorker>,
+    open_serial: u64,
     revision: DraftRevision,
 }
 
@@ -184,6 +185,7 @@ impl State {
             error: None,
             recovery: None,
             file_worker: None,
+            open_serial: 0,
             revision: DraftRevision::default(),
         }
     }
