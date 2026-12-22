@@ -103,7 +103,7 @@ fn overflow_selection_targets(cx: &Cx<State>, window: (f32, f32)) -> Vec<El> {
                 .a11y_hidden()
                 .keeps_text_selection()
                 .cursor(Cursor::Grab)
-                .on_background_press_tx(place_overflow_caret)
+                .on_background_press(place_overflow_caret)
                 .on_drag(move |s: &mut State, drag, tx| {
                     if drag.phase != Phase::Down || !s.draft.overflow.selected().is_empty() {
                         drag_overflow(s, drag, tx, window);

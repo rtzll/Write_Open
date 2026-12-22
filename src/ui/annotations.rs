@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use rune::{
-    Anim, Beat, Color, Cursor, Curve, Cx, Easing, El, Sequence, TextHighlight, Transition, canvas,
-    el,
+    Anim, Beat, Color, Cursor, Curve, Cx, Easing, El, Sequence, TextHighlight, Transition, Tx,
+    canvas, el,
     shape::{LineCap, Path, Shape},
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -59,7 +59,7 @@ impl Ink {
             _ => mark
                 .data(VariantMarker(id))
                 .cursor(Cursor::Pointer)
-                .on_background_press_tx(move |s: &mut State, tx| {
+                .on_background_press(move |s: &mut State, tx: &mut Tx| {
                     s.open_alternatives_at_mark(id, tx);
                 })
                 // The mark sits over its text, so it opens the same menu the draft would.

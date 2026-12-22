@@ -265,7 +265,7 @@ fn rail_space(layout: Layout) -> El {
 fn button(label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> Button {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
-        .on_press_tx(move |s, tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             action(s, tx);
             if tx.press_point().is_none() {
                 tx.instant();

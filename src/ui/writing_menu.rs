@@ -17,6 +17,7 @@ pub(super) fn overlays(state: &State, kit: &Kit) -> Vec<El> {
     kit.metrics.popup_row = Some(PopupRowMetrics {
         height: 30.0,
         radius: 5.0,
+        selected_fill: None,
     });
 
     let mut menu = Menu::new("draft-context")
