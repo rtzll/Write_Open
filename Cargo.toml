@@ -9,8 +9,8 @@ rust-version = "1.99.1"
 publish = false
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "be20cf71678a4cc1f1707ab4b9d2d27d3c920249", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "be20cf71678a4cc1f1707ab4b9d2d27d3c920249" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "14a50e516de01e6f0f5dc48a7d6e145e65578919", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "14a50e516de01e6f0f5dc48a7d6e145e65578919" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
