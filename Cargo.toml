@@ -9,8 +9,8 @@ rust-version = "1.99.1"
 publish = false
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "14a50e516de01e6f0f5dc48a7d6e145e65578919", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "14a50e516de01e6f0f5dc48a7d6e145e65578919" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15b2d7c0a718265217a6a8084", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15b2d7c0a718265217a6a8084" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,5 +23,12 @@ ureq = { version = "=3.6.0", default-features = false }
 
 [dev-dependencies]
 ephyra = { version = "0.0.1", features = ["coverage"] }
-tear-host = { git = "https://github.com/anomalyco/tear", rev = "130c9586b2a34d8070b599afb9b180dac6d25307" }
+tear-host = { git = "https://github.com/anomalyco/tear", rev = "25366e84aa78785a3c91a1d0e50982bbd2aaae0e" }
 tempfile = "3"
+
+# Keep debug and test unwind tables below the macOS linker's 16 MiB limit.
+[profile.dev.package.rune-host]
+opt-level = 2
+
+[profile.dev.package.rune-runtime]
+opt-level = 2
